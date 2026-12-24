@@ -20,7 +20,9 @@ input,button{width:100%;font:inherit;padding:10px;border:1px solid var(--line);b
 button{cursor:pointer}
 button:disabled{opacity:.6}
 button.on{background:#12343b;color:#fff;border-color:var(--gold)}
-form button{margin-top:16px}
+#send,#loginForm button{margin-top:16px}
+#rec.live{background:#a32020;color:#fff;border-color:#a32020}
+#recMsg{margin:4px 0}
 audio{width:100%;margin-top:8px}
 article{border-bottom:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}
 [hidden]{display:none}
@@ -36,7 +38,11 @@ article{border-bottom:1px solid var(--line);padding:10px 0;overflow-wrap:anywher
 <label for="i">رقم الهوية</label><input id="i" name="nationalId" required inputmode="numeric">
 <label for="s">اسم المدرسة</label><input id="s" name="school" required maxlength="100">
 <label for="p">رقم الجوال</label><input id="p" name="phone" type="tel" required>
-<label for="a">المقطع الصوتي (نحو دقيقة، حتى 15 ميجابايت)</label><input id="a" name="audio" type="file" required accept="audio/*,.m4a,.opus,.amr">
+<label for="a">المقطع الصوتي (نحو دقيقة، حتى 15 ميجابايت)</label>
+<button id="rec" type="button">🎙️ سجّل التلاوة الآن</button>
+<p id="recMsg" role="status"></p>
+<small>أو أرفق ملفًا جاهزًا:</small>
+<input id="a" type="file" accept="audio/*,.m4a,.opus,.amr">
 <audio id="pv" controls hidden></audio>
 <button id="send" class="on">إرسال التسجيل</button>
 </form>
@@ -66,26 +72,80 @@ async function api(path, opts) {
   if (!res.ok) throw Object.assign(new Error(body.error || 'حدث خطأ. حاول مرة أخرى.'), { status: res.status });
   return body;
 }
-let url = '';
-function preview() {
+let clip = null, url = '';
+function setClip(file) {
   if (url) URL.revokeObjectURL(url);
-  const f = $('a').files[0];
-  url = f ? URL.createObjectURL(f) : '';
-  $('pv').hidden = !f;
-  if (f) $('pv').src = url; else $('pv').removeAttribute('src');
+  clip = file || null;
+  url = clip ? URL.createObjectURL(clip) : '';
+  $('pv').hidden = !clip;
+  if (clip) $('pv').src = url; else $('pv').removeAttribute('src');
 }
-$('a').onchange = preview;
+$('a').onchange = () => { $('recMsg').textContent = ''; setClip($('a').files[0]); };
+// التسجيل من الميكروفون: يتوقف تلقائيًا بعد دقيقتين
+const MAX_SECONDS = 120;
+let recorder = null;
+const stopRec = () => { if (recorder && recorder.state !== 'inactive') recorder.stop(); };
+async function startRec() {
+  const say = t => $('recMsg').textContent = t;
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
+    return say('التسجيل غير متاح في هذا المتصفح. أرفق ملفًا صوتيًا بدلًا منه.');
+  $('rec').disabled = true;
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const type = ['audio/mp4', 'audio/webm', 'audio/ogg'].find(t => MediaRecorder.isTypeSupported(t));
+    const rec = new MediaRecorder(stream, type ? { mimeType: type } : {});
+    const parts = [], began = Date.now();
+    let timer;
+    const tick = () => {
+      const s = Math.floor((Date.now() - began) / 1000);
+      say(`جارٍ التسجيل ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
+      if (s >= MAX_SECONDS) stopRec();
+    };
+    rec.ondataavailable = e => { if (e.data.size) parts.push(e.data); };
+    rec.onstop = () => {
+      clearInterval(timer);
+      stream.getTracks().forEach(t => t.stop());
+      recorder = null;
+      $('rec').className = ''; $('rec').textContent = '🎙️ أعد التسجيل';
+      $('send').disabled = $('a').disabled = false;
+      const mime = rec.mimeType || type || 'audio/mp4';
+      const ext = mime.includes('webm') ? 'webm' : mime.includes('ogg') ? 'ogg' : 'm4a';
+      if (!parts.length) return say('لم يُسجَّل أي صوت. حاول مرة أخرى.');
+      $('a').value = '';
+      setClip(new File(parts, 'recording.' + ext, { type: mime.split(';')[0] }));
+      say('تم التسجيل. استمع إليه قبل الإرسال.');
+    };
+    rec.start();
+    recorder = rec;
+    $('pv').pause();
+    $('send').disabled = $('a').disabled = true;
+    $('rec').className = 'live'; $('rec').textContent = '⏹ إيقاف التسجيل';
+    tick(); timer = setInterval(tick, 250);
+  } catch (err) {
+    stream?.getTracks().forEach(t => t.stop());
+    say(err.name === 'NotFoundError' ? 'لا يوجد ميكروفون في هذا الجهاز. أرفق ملفًا صوتيًا بدلًا منه.'
+      : 'تعذّر استخدام الميكروفون. اسمح به من إعدادات المتصفح، أو أرفق ملفًا صوتيًا.');
+  }
+  $('rec').disabled = false;
+}
+$('rec').onclick = () => recorder ? stopRec() : startRec();
 $('regForm').onsubmit = async e => {
   e.preventDefault();
-  $('send').disabled = true;
+  if (!clip) return $('msg').textContent = 'سجّل التلاوة أو أرفق مقطعًا صوتيًا.';
+  $('send').disabled = $('rec').disabled = true;
   $('msg').textContent = 'جارٍ الإرسال…';
   try {
-    const { code } = await api('/api/registrations', { method: 'POST', body: new FormData($('regForm')) });
+    const data = new FormData($('regForm'));
+    data.set('audio', clip, clip.name);
+    const { code } = await api('/api/registrations', { method: 'POST', body: data });
     $('msg').textContent = `تم التسجيل. رقم المشارك: ${code}، الحالة: ${STATUS.pending}.`;
     $('regForm').reset();
-    preview();
+    setClip(null);
+    $('recMsg').textContent = '';
+    $('rec').textContent = '🎙️ سجّل التلاوة الآن';
   } catch (err) { $('msg').textContent = err.message; }
-  $('send').disabled = false;
+  $('send').disabled = $('rec').disabled = false;
 };
 let latest = 0;
 async function draw() {
@@ -125,6 +185,7 @@ $('out').onclick = async () => {
   catch (err) { $('admMsg').textContent = err.message; }
 };
 function tab(admin) {
+  stopRec();
   $('adm').hidden = !admin; $('reg').hidden = admin;
   $('t2').className = admin ? 'on' : ''; $('t1').className = admin ? '' : 'on';
   if (admin) draw();
