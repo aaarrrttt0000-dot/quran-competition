@@ -73,3 +73,13 @@ test('اللجنة تبحث وتستمع، والبيانات تبقى بعد إ
   await fetch(base + '/api/logout', { method: 'POST', headers: { cookie } });
   assert.equal((await get('/api/registrations')).status, 401);
 });
+test('مدة تسجيل WAV تظهر للجنة', async () => {
+  const h = Buffer.alloc(44 + 96000);
+  h.write('RIFF'); h.write('WAVEfmt ', 8); h.writeUInt32LE(48000, 28); h.write('data', 36); h.writeUInt32LE(96000, 40);
+  assert.equal((await register({ nationalId: '1000000003' }, 'recording.wav', h)).status, 201);
+  cookie = (await login(adminPassword)).headers.get('set-cookie').split(';')[0];
+  const rows = await (await get('/api/registrations')).json();
+  assert.equal(rows[0].seconds, 2);
+  assert.equal(rows[1].seconds, null);
+  assert.equal('file' in rows[0], false);
+});

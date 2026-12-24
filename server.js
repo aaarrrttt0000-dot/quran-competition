@@ -23,6 +23,19 @@ const clean = v => (typeof v === 'string' ? v : '')
   .replace(/[۰-۹]/g, d => d.charCodeAt(0) - 0x6f0)
   .trim();
 
+// مدة ملف WAV الذي يكتبه مسجّل الصفحة؛ null لغيره من الملفات
+function wavSeconds(file) {
+  if (path.extname(file) !== '.wav') return null;
+  let fd;
+  try {
+    fd = fs.openSync(file);
+    const h = Buffer.alloc(44);
+    fs.readSync(fd, h, 0, 44, 0);
+    const rate = h.readUInt32LE(28);
+    return h.toString('latin1', 36, 40) === 'data' && rate ? h.readUInt32LE(40) / rate : null;
+  } catch { return null; } finally { if (fd !== undefined) fs.closeSync(fd); }
+}
+
 async function readBody(req, limit) {
   const chunks = [];
   let size = 0;
@@ -69,7 +82,7 @@ export function createApp({ dataDir, adminPassword, secureCookie = false }) {
   const byNationalId = db.prepare('SELECT 1 FROM registrations WHERE national_id = ?');
   const insert = db.prepare(`INSERT INTO registrations (name, national_id, school, phone, audio_file)
     VALUES (?, ?, ?, ?, ?) ON CONFLICT (national_id) DO NOTHING`);
-  const list = db.prepare(`SELECT id, name, national_id AS nationalId, school, phone, status, created_at AS createdAt
+  const list = db.prepare(`SELECT id, name, national_id AS nationalId, school, phone, status, created_at AS createdAt, audio_file AS file
     FROM registrations WHERE instr(name, ?) OR instr(national_id, ?) ORDER BY id DESC`);
   const audioOf = db.prepare('SELECT audio_file FROM registrations WHERE id = ?');
   const sessions = new Map();
@@ -154,7 +167,8 @@ export function createApp({ dataDir, adminPassword, secureCookie = false }) {
       case 'GET /api/registrations': {
         requireAdmin(req);
         const q = clean(url.searchParams.get('q'));
-        return json(res, 200, list.all(q, q).map(r => ({ ...r, code: code(r.id) })));
+        return json(res, 200, list.all(q, q).map(({ file, ...r }) =>
+          ({ ...r, code: code(r.id), seconds: wavSeconds(path.join(audioDir, file)) })));
       }
       default: throw fail(404, 'غير موجود.');
     }

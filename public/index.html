@@ -45,6 +45,7 @@ article{border-bottom:1px solid var(--line);padding:10px 0;overflow-wrap:anywher
 <small>أو أرفق ملفًا جاهزًا:</small>
 <input id="a" type="file" accept="audio/*,.m4a,.opus,.amr">
 <audio id="pv" controls hidden></audio>
+<p id="len" hidden></p>
 <button id="send" class="on">إرسال التسجيل</button>
 </form>
 <p id="msg" role="status"></p>
@@ -74,74 +75,90 @@ async function api(path, opts) {
   return body;
 }
 let clip = null, url = '';
-function setClip(file) {
+const mmss = t => { const s = Math.round(t); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+function showLen(seconds) {
+  $('len').hidden = !(seconds > 0 && Number.isFinite(seconds));
+  $('len').textContent = $('len').hidden ? '' : 'مدة المقطع: ' + mmss(seconds);
+}
+$('pv').onloadedmetadata = () => { if ($('len').hidden) showLen($('pv').duration); };
+function setClip(file, seconds) {
   if (url) URL.revokeObjectURL(url);
   clip = file || null;
   url = clip ? URL.createObjectURL(clip) : '';
   $('pv').hidden = !clip;
+  showLen(seconds);
   if (clip) $('pv').src = url; else $('pv').removeAttribute('src');
 }
 $('a').onchange = () => { $('recMsg').textContent = ''; setClip($('a').files[0]); };
-// التسجيل من الميكروفون: يتوقف تلقائيًا بعد دقيقتين
+// نلتقط عينات الصوت مباشرة ونكتبها WAV، فالمدة تساوي ما سُجّل فعلًا على كل الأجهزة
 const MAX_SECONDS = 120;
 let recorder = null;
-// تسجيل المتصفح قد لا يتضمن مدته، فنحوّله إلى WAV بمدة صحيحة يعمل على كل الأجهزة
-async function toWav(blob) {
-  const rate = 24000, Ctx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-  const pcm = (await new Ctx(1, 1, rate).decodeAudioData(await blob.arrayBuffer())).getChannelData(0);
-  const v = new DataView(new ArrayBuffer(44 + pcm.length * 2));
+const stopRec = () => recorder?.stop();
+function toWav(chunks, samples, rate) {
+  const v = new DataView(new ArrayBuffer(44 + samples * 2));
   const text = (at, t) => [...t].forEach((c, k) => v.setUint8(at + k, c.charCodeAt(0)));
-  text(0, 'RIFF'); v.setUint32(4, 36 + pcm.length * 2, true); text(8, 'WAVEfmt ');
+  text(0, 'RIFF'); v.setUint32(4, 36 + samples * 2, true); text(8, 'WAVEfmt ');
   v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
   v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
-  text(36, 'data'); v.setUint32(40, pcm.length * 2, true);
-  pcm.forEach((x, k) => v.setInt16(44 + k * 2, Math.max(-1, Math.min(1, x)) * 32767, true));
-  return new Blob([v], { type: 'audio/wav' });
+  text(36, 'data'); v.setUint32(40, samples * 2, true);
+  let at = 44;
+  for (const c of chunks) for (const x of c) { v.setInt16(at, x, true); at += 2; }
+  return new File([v], 'recording.wav', { type: 'audio/wav' });
 }
-const stopRec = () => { if (recorder && recorder.state !== 'inactive') recorder.stop(); };
 async function startRec() {
   const say = t => $('recMsg').textContent = t;
-  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!navigator.mediaDevices?.getUserMedia || !Ctx)
     return say('التسجيل غير متاح في هذا المتصفح. أرفق ملفًا صوتيًا بدلًا منه.');
   $('rec').disabled = true;
-  let stream;
+  $('pv').pause();
+  let stream, ctx;
   try {
+    ctx = new Ctx(); // قبل أي انتظار، وإلا بقي متوقفًا على آيفون
+    ctx.resume();
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const type = ['audio/mp4', 'audio/webm', 'audio/ogg'].find(t => MediaRecorder.isTypeSupported(t));
-    const rec = new MediaRecorder(stream, type ? { mimeType: type } : {});
-    const parts = [], began = Date.now();
-    let timer;
-    const tick = () => {
-      const s = Math.floor((Date.now() - began) / 1000);
-      say(`جارٍ التسجيل ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
-      if (s >= MAX_SECONDS) stopRec();
-    };
-    rec.ondataavailable = e => { if (e.data.size) parts.push(e.data); };
-    rec.onstop = async () => {
-      clearInterval(timer);
-      stream.getTracks().forEach(t => t.stop());
+    await ctx.resume();
+    const step = Math.max(1, Math.floor(ctx.sampleRate / 22050)), rate = Math.round(ctx.sampleRate / step);
+    const source = ctx.createMediaStreamSource(stream), node = ctx.createScriptProcessor(4096, 1, 1);
+    const chunks = [];
+    let samples = 0;
+    const stop = () => {
+      if (!recorder) return;
       recorder = null;
-      $('rec').disabled = true;
+      node.onaudioprocess = null;
+      source.disconnect(); node.disconnect();
+      stream.getTracks().forEach(t => t.stop());
+      ctx.close();
       $('rec').className = ''; $('rec').textContent = '🎙️ أعد التسجيل';
-      say('جارٍ تجهيز المقطع…');
-      const mime = rec.mimeType || type || 'audio/mp4';
-      let ext = mime.includes('webm') ? 'webm' : mime.includes('ogg') ? 'ogg' : 'm4a';
-      let out = new Blob(parts, { type: mime.split(';')[0] });
-      if (out.size) try { out = await toWav(out); ext = 'wav'; } catch { /* نُبقي التسجيل الأصلي */ }
-      $('rec').disabled = $('send').disabled = $('a').disabled = false;
-      if (!out.size) return say('لم يُسجَّل أي صوت. حاول مرة أخرى.');
+      $('send').disabled = $('a').disabled = false;
+      if (!samples) return say('لم يصل صوت من الميكروفون. حاول مرة أخرى أو أرفق ملفًا صوتيًا.');
       $('a').value = '';
-      setClip(new File([out], 'recording.' + ext, { type: out.type }));
+      setClip(toWav(chunks, samples, rate), samples / rate);
       say('تم التسجيل. استمع إليه قبل الإرسال.');
     };
-    rec.start();
-    recorder = rec;
-    $('pv').pause();
+    // العدّاد يُحسب من الصوت الملتقط لا من الساعة: إن توقف العدّاد فالصوت متوقف
+    node.onaudioprocess = e => {
+      const x = e.inputBuffer.getChannelData(0), out = new Int16Array(Math.floor(x.length / step));
+      for (let k = 0; k < out.length; k++) {
+        let sum = 0;
+        for (let j = 0; j < step; j++) sum += x[k * step + j];
+        out[k] = Math.max(-1, Math.min(1, sum / step)) * 32767;
+      }
+      chunks.push(out);
+      samples += out.length;
+      say('جارٍ التسجيل ' + mmss(samples / rate));
+      if (samples / rate >= MAX_SECONDS) stop();
+    };
+    stream.getTracks().forEach(t => t.onended = stop);
+    recorder = { stop };
+    source.connect(node); node.connect(ctx.destination);
     $('send').disabled = $('a').disabled = true;
     $('rec').className = 'live'; $('rec').textContent = '⏹ إيقاف التسجيل';
-    tick(); timer = setInterval(tick, 250);
+    say('جارٍ التسجيل 0:00');
   } catch (err) {
+    recorder = null;
     stream?.getTracks().forEach(t => t.stop());
+    ctx?.close();
     say(err.name === 'NotFoundError' ? 'لا يوجد ميكروفون في هذا الجهاز. أرفق ملفًا صوتيًا بدلًا منه.'
       : 'تعذّر استخدام الميكروفون. اسمح به من إعدادات المتصفح، أو أرفق ملفًا صوتيًا.');
   }
@@ -175,7 +192,7 @@ async function draw() {
     $('list').textContent = rows.length ? '' : 'لا توجد تسجيلات.';
     for (const r of rows) {
       const el = document.createElement('article'), au = document.createElement('audio');
-      for (const t of [`${r.code}، ${r.name}`, r.school, `الهوية: ${r.nationalId}، الجوال: ${r.phone}`, STATUS[r.status] || r.status]) {
+      for (const t of [`${r.code}، ${r.name}`, r.school, `الهوية: ${r.nationalId}، الجوال: ${r.phone}`, STATUS[r.status] || r.status, r.seconds && 'مدة المقطع: ' + mmss(r.seconds)].filter(Boolean)) {
         const d = document.createElement('div');
         d.textContent = t;
         el.append(d);
