@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>مسابقة حفظ القرآن الكريم</title>
+<link href="https://fonts.googleapis.com/css2?family=Amiri:wght@700&family=IBM+Plex+Sans+Arabic:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--ink:#12343b;--page:#eef3f1;--card:#fff;--line:#9aaeb0;--head:#12343b;--gold:#a8842c}
+@media (prefers-color-scheme:dark){:root{--ink:#e3efec;--page:#0d1e22;--card:#152d33;--line:#4c6a6f;--head:#08151a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--ink);font:16px/1.7 'IBM Plex Sans Arabic',system-ui,sans-serif}
+header{background:var(--head);color:#fff;text-align:center;padding:calc(24px + env(safe-area-inset-top,0px)) 16px 24px;border-bottom:4px double var(--gold)}
+h1{font:700 1.8rem Amiri,serif;margin:0}
+main{max-width:480px;margin:0 auto;padding:12px 12px calc(12px + env(safe-area-inset-bottom,0px))}
+section{background:var(--card);padding:16px;margin-top:12px}
+nav{display:flex;gap:8px}
+label{display:block;font-weight:600;margin-top:12px}
+input,button{width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:4px;background:var(--card);color:var(--ink)}
+button{cursor:pointer}
+button:disabled{opacity:.6}
+button.on{background:#12343b;color:#fff;border-color:var(--gold)}
+form button{margin-top:16px}
+audio{width:100%;margin-top:8px}
+article{border-bottom:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<header><h1>مسابقة حفظ القرآن الكريم</h1></header>
+<main>
+<nav><button id="t1" class="on">تسجيل الطالب</button><button id="t2">لوحة اللجنة</button></nav>
+<section id="reg">
+<form id="regForm">
+<label for="n">اسم الطالب</label><input id="n" name="name" required maxlength="100">
+<label for="i">رقم الهوية</label><input id="i" name="nationalId" required inputmode="numeric">
+<label for="s">اسم المدرسة</label><input id="s" name="school" required maxlength="100">
+<label for="p">رقم الجوال</label><input id="p" name="phone" type="tel" required>
+<label for="a">المقطع الصوتي (نحو دقيقة، حتى 15 ميجابايت)</label><input id="a" name="audio" type="file" required accept="audio/*,.m4a,.opus,.amr">
+<audio id="pv" controls hidden></audio>
+<button id="send" class="on">إرسال التسجيل</button>
+</form>
+<p id="msg" role="status"></p>
+<small>تُحفظ البيانات والتلاوة لدى المسابقة، وتطّلع عليها اللجنة فقط.</small>
+</section>
+<section id="adm" hidden>
+<form id="loginForm">
+<label for="pw">كلمة مرور اللجنة</label><input id="pw" type="password" autocomplete="current-password" required>
+<button class="on">دخول</button>
+</form>
+<p id="admMsg" role="status"></p>
+<div id="panel" hidden>
+<input id="q" aria-label="بحث" placeholder="ابحث بالاسم أو رقم الهوية">
+<div id="list"></div>
+<button id="out" style="margin-top:12px">خروج</button>
+</div>
+</section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const STATUS = { pending: 'بانتظار التحليل' };
+async function api(path, opts) {
+  let res;
+  try { res = await fetch(path, opts); } catch { throw new Error('تعذّر الاتصال بالخادم. حاول مرة أخرى.'); }
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(body.error || 'حدث خطأ. حاول مرة أخرى.'), { status: res.status });
+  return body;
+}
+let url = '';
+function preview() {
+  if (url) URL.revokeObjectURL(url);
+  const f = $('a').files[0];
+  url = f ? URL.createObjectURL(f) : '';
+  $('pv').hidden = !f;
+  if (f) $('pv').src = url; else $('pv').removeAttribute('src');
+}
+$('a').onchange = preview;
+$('regForm').onsubmit = async e => {
+  e.preventDefault();
+  $('send').disabled = true;
+  $('msg').textContent = 'جارٍ الإرسال…';
+  try {
+    const { code } = await api('/api/registrations', { method: 'POST', body: new FormData($('regForm')) });
+    $('msg').textContent = `تم التسجيل. رقم المشارك: ${code}، الحالة: ${STATUS.pending}.`;
+    $('regForm').reset();
+    preview();
+  } catch (err) { $('msg').textContent = err.message; }
+  $('send').disabled = false;
+};
+let latest = 0;
+async function draw() {
+  const mine = ++latest;
+  try {
+    const rows = await api('/api/registrations?q=' + encodeURIComponent($('q').value));
+    if (mine !== latest) return;
+    $('loginForm').hidden = true; $('panel').hidden = false; $('admMsg').textContent = '';
+    $('list').textContent = rows.length ? '' : 'لا توجد تسجيلات.';
+    for (const r of rows) {
+      const el = document.createElement('article'), au = document.createElement('audio');
+      for (const t of [`${r.code}، ${r.name}`, r.school, `الهوية: ${r.nationalId}، الجوال: ${r.phone}`, STATUS[r.status] || r.status]) {
+        const d = document.createElement('div');
+        d.textContent = t;
+        el.append(d);
+      }
+      au.controls = true; au.preload = 'none'; au.src = `/api/registrations/${r.id}/audio`;
+      el.append(au); $('list').append(el);
+    }
+  } catch (err) {
+    if (mine !== latest) return;
+    if (err.status === 401) { $('list').textContent = ''; $('panel').hidden = true; $('loginForm').hidden = false; }
+    else $('admMsg').textContent = err.message;
+  }
+}
+$('q').oninput = draw;
+$('loginForm').onsubmit = async e => {
+  e.preventDefault();
+  try {
+    await api('/api/login', { method: 'POST', body: JSON.stringify({ password: $('pw').value }) });
+    $('pw').value = '';
+    await draw();
+  } catch (err) { $('admMsg').textContent = err.message; }
+};
+$('out').onclick = async () => {
+  try { await api('/api/logout', { method: 'POST' }); $('q').value = ''; await draw(); }
+  catch (err) { $('admMsg').textContent = err.message; }
+};
+function tab(admin) {
+  $('adm').hidden = !admin; $('reg').hidden = admin;
+  $('t2').className = admin ? 'on' : ''; $('t1').className = admin ? '' : 'on';
+  if (admin) draw();
+}
+$('t1').onclick = () => tab(false);
+$('t2').onclick = () => tab(true);
+</script>
+</body>
+</html>
