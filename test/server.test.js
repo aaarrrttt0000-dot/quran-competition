@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../server.js';
 
 const adminPassword = 'test-password-123';
@@ -82,4 +83,29 @@ test('مدة تسجيل WAV تظهر للجنة', async () => {
   assert.equal(rows[0].seconds, 2);
   assert.equal(rows[1].seconds, null);
   assert.equal('file' in rows[0], false);
+});
+test('اللجنة وحدها تقيّم، والتقييم يبقى بعد إعادة التشغيل', async () => {
+  const review = (id, body, headers = { cookie }) =>
+    fetch(`${base}/api/registrations/${id}/review`, { method: 'POST', headers, body: JSON.stringify(body) });
+  assert.equal((await review(1, { score: 90 }, {})).status, 401);
+  for (const score of ['', null, -1, 101, 9.5, 'x']) assert.equal((await review(1, { score })).status, 400);
+  assert.equal((await review(1, { score: 90, notes: 'x'.repeat(1001) })).status, 400);
+  assert.equal((await review(999, { score: 90 })).status, 404);
+  assert.deepEqual(await (await review(1, { score: '٩٥', notes: ' تجويد ممتاز ' })).json(), { score: 95, notes: 'تجويد ممتاز' });
+  await stop(); await start();
+  cookie = (await login(adminPassword)).headers.get('set-cookie').split(';')[0];
+  const rows = await (await get('/api/registrations')).json();
+  assert.deepEqual(rows.map(r => [r.id, r.status, r.score, r.notes]).at(-1), [1, 'reviewed', 95, 'تجويد ممتاز']);
+  assert.equal(rows[0].score, null);
+});
+test('قاعدة بيانات من نسخة سابقة تُرقّى دون فقد التسجيلات', async () => {
+  await stop();
+  const db = new DatabaseSync(path.join(dataDir, 'competition.db'));
+  db.exec('ALTER TABLE registrations DROP COLUMN score; ALTER TABLE registrations DROP COLUMN notes');
+  db.close();
+  await start();
+  cookie = (await login(adminPassword)).headers.get('set-cookie').split(';')[0];
+  const rows = await (await get('/api/registrations')).json();
+  assert.equal(rows.length, 3);
+  assert.deepEqual([rows[0].score, rows[0].notes], [null, '']);
 });

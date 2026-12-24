@@ -79,12 +79,17 @@ export function createApp({ dataDir, adminPassword, secureCookie = false }) {
     status TEXT NOT NULL DEFAULT 'pending',
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
   )`);
+  // قواعد أُنشئت قبل إضافة التقييم
+  const columns = db.prepare('PRAGMA table_info(registrations)').all().map(c => c.name);
+  if (!columns.includes('score')) db.exec('ALTER TABLE registrations ADD COLUMN score INTEGER');
+  if (!columns.includes('notes')) db.exec("ALTER TABLE registrations ADD COLUMN notes TEXT NOT NULL DEFAULT ''");
   const byNationalId = db.prepare('SELECT 1 FROM registrations WHERE national_id = ?');
   const insert = db.prepare(`INSERT INTO registrations (name, national_id, school, phone, audio_file)
     VALUES (?, ?, ?, ?, ?) ON CONFLICT (national_id) DO NOTHING`);
-  const list = db.prepare(`SELECT id, name, national_id AS nationalId, school, phone, status, created_at AS createdAt, audio_file AS file
+  const list = db.prepare(`SELECT id, name, national_id AS nationalId, school, phone, status, score, notes, created_at AS createdAt, audio_file AS file
     FROM registrations WHERE instr(name, ?) OR instr(national_id, ?) ORDER BY id DESC`);
   const audioOf = db.prepare('SELECT audio_file FROM registrations WHERE id = ?');
+  const saveReview = db.prepare("UPDATE registrations SET score = ?, notes = ?, status = 'reviewed' WHERE id = ?");
   const sessions = new Map();
 
   const token = req => /(?:^|;\s*)session=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1];
@@ -132,6 +137,17 @@ export function createApp({ dataDir, adminPassword, secureCookie = false }) {
     json(res, 200, { ok: true }, { 'Set-Cookie': cookie(t, SESSION_MS / 1000) });
   }
 
+  async function review(req, res, id) {
+    let body;
+    try { body = JSON.parse(await readBody(req, 16 * 1024)); } catch { throw fail(400, 'طلب غير صحيح.'); }
+    const score = clean(String(body?.score ?? ''));
+    const notes = typeof body?.notes === 'string' ? body.notes.trim() : '';
+    if (!/^\d{1,3}$/.test(score) || +score > 100) throw fail(400, 'الدرجة يجب أن تكون عددًا صحيحًا من 0 إلى 100.');
+    if (notes.length > 1000) throw fail(400, 'الملاحظات أطول من 1000 حرف.');
+    if (!saveReview.run(+score, notes, id).changes) throw fail(404, 'التسجيل غير موجود.');
+    json(res, 200, { score: +score, notes });
+  }
+
   // دعم Range ضروري لتشغيل الصوت على آيفون
   function sendAudio(req, res, id) {
     const file = audioOf.get(id)?.audio_file;
@@ -156,6 +172,8 @@ export function createApp({ dataDir, adminPassword, secureCookie = false }) {
     const url = new URL(req.url, 'http://localhost');
     const audio = /^\/api\/registrations\/(\d{1,15})\/audio$/.exec(url.pathname);
     if (req.method === 'GET' && audio) { requireAdmin(req); return sendAudio(req, res, +audio[1]); }
+    const reviewed = /^\/api\/registrations\/(\d{1,15})\/review$/.exec(url.pathname);
+    if (req.method === 'POST' && reviewed) { requireAdmin(req); return review(req, res, +reviewed[1]); }
     switch (`${req.method} ${url.pathname}`) {
       case 'GET /':
         return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(fs.readFileSync(PAGE));

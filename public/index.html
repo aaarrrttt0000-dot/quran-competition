@@ -16,7 +16,7 @@ main{max-width:480px;margin:0 auto;padding:12px 12px calc(12px + env(safe-area-i
 section{background:var(--card);padding:16px;margin-top:12px}
 nav{display:flex;gap:8px}
 label{display:block;font-weight:600;margin-top:12px}
-input,button{width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:4px;background:var(--card);color:var(--ink)}
+input,textarea,button{width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:4px;background:var(--card);color:var(--ink)}
 button{cursor:pointer}
 button:disabled{opacity:.6}
 button.on{background:#12343b;color:#fff;border-color:var(--gold)}
@@ -26,6 +26,9 @@ button.on{background:#12343b;color:#fff;border-color:var(--gold)}
 audio{display:block;width:100%;height:54px;margin-top:8px;direction:ltr}
 audio[hidden]{display:none}
 article{border-bottom:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}
+.review textarea{display:block;resize:vertical}
+.review button{margin-top:8px}
+.review p{margin:4px 0}
 [hidden]{display:none}
 </style>
 </head>
@@ -66,7 +69,7 @@ article{border-bottom:1px solid var(--line);padding:10px 0;overflow-wrap:anywher
 </main>
 <script>
 const $ = id => document.getElementById(id);
-const STATUS = { pending: 'بانتظار التحليل' };
+const STATUS = { pending: 'بانتظار التقييم' };
 async function api(path, opts) {
   let res;
   try { res = await fetch(path, opts); } catch { throw new Error('تعذّر الاتصال بالخادم. حاول مرة أخرى.'); }
@@ -182,6 +185,43 @@ $('regForm').onsubmit = async e => {
   } catch (err) { $('msg').textContent = err.message; }
   $('send').disabled = $('rec').disabled = false;
 };
+const statusText = r => r.score == null ? STATUS.pending : `الدرجة: ${r.score} من 100`;
+const drafts = new Map(); // تقييمات لم تُحفظ بعد، كي لا يمحوها البحث أو تبديل التبويب
+function reviewForm(r, status) {
+  const form = document.createElement('form'), msg = document.createElement('p');
+  const field = (tag, title, key, props) => {
+    const label = document.createElement('label'), input = document.createElement(tag);
+    Object.assign(input, props, { id: `${key}-${r.id}`, value: drafts.get(r.id)?.[key] ?? r[key] ?? '' });
+    label.htmlFor = input.id; label.textContent = title;
+    form.append(label, input);
+    return input;
+  };
+  const score = field('input', 'الدرجة (من 0 إلى 100)', 'score', { required: true, inputMode: 'numeric', maxLength: 3, autocomplete: 'off' });
+  const notes = field('textarea', 'ملاحظات اللجنة', 'notes', { rows: 2, maxLength: 1000 });
+  const button = document.createElement('button');
+  button.className = 'on'; button.textContent = 'حفظ التقييم';
+  form.className = 'review';
+  msg.setAttribute('role', 'status');
+  form.append(button, msg);
+  form.oninput = () => { drafts.set(r.id, { score: score.value, notes: notes.value }); msg.textContent = 'تعديلات غير محفوظة.'; };
+  if (drafts.has(r.id)) msg.textContent = 'تعديلات غير محفوظة.';
+  form.onsubmit = async e => {
+    e.preventDefault();
+    button.disabled = score.disabled = notes.disabled = true;
+    try {
+      const saved = await api(`/api/registrations/${r.id}/review`, { method: 'POST', body: JSON.stringify({ score: score.value, notes: notes.value }) });
+      drafts.delete(r.id);
+      score.value = saved.score; notes.value = saved.notes;
+      status.textContent = statusText(saved);
+      msg.textContent = 'حُفظ التقييم.';
+    } catch (err) {
+      msg.textContent = err.message;
+      if (err.status === 401) draw();
+    }
+    button.disabled = score.disabled = notes.disabled = false;
+  };
+  return form;
+}
 let latest = 0;
 async function draw() {
   const mine = ++latest;
@@ -192,13 +232,16 @@ async function draw() {
     $('list').textContent = rows.length ? '' : 'لا توجد تسجيلات.';
     for (const r of rows) {
       const el = document.createElement('article'), au = document.createElement('audio');
-      for (const t of [`${r.code}، ${r.name}`, r.school, `الهوية: ${r.nationalId}، الجوال: ${r.phone}`, STATUS[r.status] || r.status, r.seconds && 'مدة المقطع: ' + mmss(r.seconds)].filter(Boolean)) {
+      for (const t of [`${r.code}، ${r.name}`, r.school, `الهوية: ${r.nationalId}، الجوال: ${r.phone}`, r.seconds && 'مدة المقطع: ' + mmss(r.seconds)].filter(Boolean)) {
         const d = document.createElement('div');
         d.textContent = t;
         el.append(d);
       }
+      const status = document.createElement('div');
+      status.textContent = statusText(r);
+      el.append(status);
       au.controls = true; au.preload = 'metadata'; au.src = `/api/registrations/${r.id}/audio`;
-      el.append(au); $('list').append(el);
+      el.append(au, reviewForm(r, status)); $('list').append(el);
     }
   } catch (err) {
     if (mine !== latest) return;
@@ -216,7 +259,7 @@ $('loginForm').onsubmit = async e => {
   } catch (err) { $('admMsg').textContent = err.message; }
 };
 $('out').onclick = async () => {
-  try { await api('/api/logout', { method: 'POST' }); $('q').value = ''; await draw(); }
+  try { await api('/api/logout', { method: 'POST' }); $('q').value = ''; drafts.clear(); await draw(); }
   catch (err) { $('admMsg').textContent = err.message; }
 };
 function tab(admin) {
