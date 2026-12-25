@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>اختبار تلاوة سورة الفاتحة</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Amiri+Quran&display=swap"><link rel="stylesheet" href="/style.css"></head>
+<body>
+<header><h1>اختبار تلاوة سورة الفاتحة</h1><div>برواية حفص عن عاصم</div></header>
+<main>
+<div class="card quran" lang="ar">
+بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ ﴿١﴾ ٱلْحَمْدُ لِلَّهِ رَبِّ ٱلْعَٰلَمِينَ ﴿٢﴾ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ ﴿٣﴾ مَٰلِكِ يَوْمِ ٱلدِّينِ ﴿٤﴾ إِيَّاكَ نَعْبُدُ وَإِيَّاكَ نَسْتَعِينُ ﴿٥﴾ ٱهْدِنَا ٱلصِّرَٰطَ ٱلْمُسْتَقِيمَ ﴿٦﴾ صِرَٰطَ ٱلَّذِينَ أَنْعَمْتَ عَلَيْهِمْ غَيْرِ ٱلْمَغْضُوبِ عَلَيْهِمْ وَلَا ٱلضَّآلِّينَ ﴿٧﴾
+</div>
+<form class="card" id="f">
+<div class="row">
+<input class="grow" id="name" maxlength="80" placeholder="اسم الطالب" aria-label="اسم الطالب" required>
+<label class="btn">📁 رفع ملف<input type="file" id="file" accept=".mp3,.wav,audio/mpeg,audio/wav" hidden></label>
+<button type="button" id="rec">🎙️ تسجيل</button>
+</div>
+<audio id="player" controls hidden></audio>
+<p><label><input type="checkbox" id="consent" required> أوافق (أو وافق ولي أمري) على حفظ تسجيلي وتحليله آلياً لأغراض المسابقة</label></p>
+<button class="primary" id="send" disabled>إرسال التلاوة للتقييم</button>
+<p id="msg" role="status"></p>
+</form>
+</main>
+<script src="/student.js"></script>
+</body></html>

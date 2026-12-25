@@ -1,0 +1,17 @@
+*{box-sizing:border-box}
+body{margin:0;font-family:Tahoma,"Segoe UI",sans-serif;background:#eef3f0;color:#132e28;line-height:1.7}
+header{background:#0d4a40;color:#fff;text-align:center;padding:18px;border-bottom:5px double #c9a24b}
+h1{margin:0;font-size:1.35rem}
+main{max-width:760px;margin:auto;padding:14px}
+.card{background:#fff;border:1px solid #d5e2dd;border-radius:12px;padding:14px;margin-bottom:12px}
+.quran{font-family:"Amiri Quran",Amiri,serif;font-size:1.65rem;line-height:2.6;text-align:center}
+input,select,button,textarea,.btn{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid #9db8b0;background:#fff;color:inherit;text-decoration:none;max-width:100%}
+button,.btn{cursor:pointer;display:inline-block}
+button:disabled{opacity:.5}
+.primary{background:#0d4a40;color:#fff;border-color:#0d4a40}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row>.grow{flex:1;min-width:160px}
+.recording{background:#a11d1d;color:#fff}
+audio{width:100%;margin-top:8px}
+#msg,.error{font-weight:700;text-align:center}
+.on{background:#0d4a40;color:#fff}

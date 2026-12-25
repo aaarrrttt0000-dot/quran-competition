@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>لوحة المعلم</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<header><h1>لوحة المعلم</h1></header>
+<main>
+<form class="card row" id="login" hidden><input class="grow" type="password" id="pass" placeholder="كلمة مرور المعلم" required><button class="primary">دخول</button></form>
+<div id="panel" hidden>
+<p class="error" id="warn"></p>
+<div class="row" id="filters"></div>
+<div class="row" style="margin:10px 0"><input class="grow" id="search" placeholder="بحث باسم الطالب"><a class="btn" href="/api/export.xlsx">تصدير Excel</a><button id="out">خروج</button></div>
+<div id="list"></div>
+</div>
+<p class="error" id="err" role="alert"></p>
+</main>
+<script src="/teacher.js"></script>
+</body></html>

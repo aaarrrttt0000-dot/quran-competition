@@ -1,0 +1,1 @@
+{ "name": "tilawa-test", "version": "1.0.0", "scripts": { "start": "node server.js", "test": "node test/e2e.js" }, "engines": { "node": ">=22.13" } }
